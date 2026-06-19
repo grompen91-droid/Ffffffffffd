@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Dungeon Depths</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; background: #000; overflow: hidden; touch-action: none; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ================================================================
+// DUNGEON DEPTHS  –  Roguelike for long flights
+// ================================================================
+const C = document.getElementById('c');
+const X = C.getContext('2d');
+let W, H;
+
+// ---- Resize ----
+function resize() {
+  W = C.width  = window.innerWidth;
+  H = C.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ---- Constants ----
+const TILE = { WALL:0, FLOOR:1, STAIR_DOWN:2, STAIR_UP:3 };
+const SCR  = { TITLE:'title', GAME:'game', INV:'inv', DEAD:'dead' };
+const MAP_W = 50, MAP_H = 50;
+
+// ---- Colours ----
+const COL = {
+  wall:'#12121e', wallLit:'#1e1e32', floor:'#242424', floorLit:'#303030',
+  stairD:'#c8a000', stairU:'#88cc88', dark:'#080810'
+};
+
+// ---- Classes ----
+const CLASSES = [
+  { name:'Warrior', color:'#e8c87a', icon:'⚔',
+    hp:35, mp:10, atk:8, def:5, spd:5, vis:7, startWpn:'sword', passive:'berserker',
+    passiveDesc:'Deals +50% damage below 30% HP' },
+  { name:'Mage',    color:'#7ab8e8', icon:'✦',
+    hp:18, mp:35, atk:5, def:2, spd:5, vis:8, startWpn:'staff', passive:'arcane',
+    passiveDesc:'Spells deal +25% damage' },
+  { name:'Rogue',   color:'#a8e878', icon:'🗡',
+    hp:24, mp:15, atk:7, def:2, spd:8, vis:9, startWpn:'dagger', passive:'shadow',
+    passiveDesc:'25% dodge chance, +25% crit chance' },
+];
+
+// ---- Item Definitions ----
+const ITEMS = {
+  dagger: { name:'Dagger',      sym:')',col:'#c0c0c0',type:'weapon',atk:3, desc:'+3 ATK, high crit' },
+  sword:  { name:'Sword',       sym:')',col:'#e8e8ff',type:'weapon',atk:6, desc:'+6 ATK' },
+  axe:    { name:'Battle Axe',  sym:')',col:'#a08060',type:'weapon',atk:10,spd:-1,desc:'+10 ATK, -1 SPD' },
+  staff:  { name:'Magic Staff', sym:'/',col:'#7ab8e8',type:'weapon',atk:4,mp:6,  desc:'+4 ATK, +6 MP' },
+  bow:    { name:'Short Bow',   sym:')',col:'#c8a040',type:'weapon',atk:6, desc:'+6 ATK' },
+  flameSword:{ name:'Flame Sword',sym:')',col:'#ff6600',type:'weapon',atk:15,desc:'+15 ATK, fire damage' },
+  voidBlade:{ name:'Void Blade', sym:')',col:'#8844ff',type:'weapon',atk:22,desc:'+22 ATK, ignores 3 DEF' },
+
+  leather:{ name:'Leather Armor',sym:'[',col:'#8b6914',type:'armor',def:3, desc:'+3 DEF' },
+  chain:  { name:'Chain Mail',   sym:'[',col:'#a0a0a0',type:'armor',def:5, desc:'+5 DEF' },
+  plate:  { name:'Plate Armor',  sym:'[',col:'#e0e0ff',type:'armor',def:9,spd:-1,desc:'+9 DEF, -1 SPD' },
+  dragonscale:{ name:'Dragonscale',sym:'[',col:'#ff6600',type:'armor',def:14,desc:'+14 DEF, fire resist' },
+
+  healSmall:{ name:'Heal Potion',  sym:'!',col:'#ff6688',type:'potion',eff:'heal',  amt:20,desc:'Restore 20 HP' },
+  healBig:  { name:'Full Elixir',  sym:'!',col:'#ff1144',type:'potion',eff:'healFull',amt:0,desc:'Fully restore HP' },
+  mana:     { name:'Mana Potion',  sym:'!',col:'#6688ff',type:'potion',eff:'mana',  amt:20,desc:'Restore 20 MP' },
+  strength: { name:'Strength Brew',sym:'!',col:'#ff8844',type:'potion',eff:'atk',   amt:3, desc:'+3 ATK forever' },
+  speed:    { name:'Swift Brew',   sym:'!',col:'#88ffcc',type:'potion',eff:'spd',   amt:1, desc:'+1 SPD forever' },
+
+  fireball: { name:'Fireball',  sym:'?',col:'#ff6600',type:'scroll',eff:'fireball', dmg:30,desc:'Blast nearby enemies' },
+  iceblast: { name:'Ice Blast', sym:'?',col:'#66ddff',type:'scroll',eff:'freeze',   dur:3, desc:'Freeze nearby enemies' },
+  teleport: { name:'Teleport',  sym:'?',col:'#bb66ff',type:'scroll',eff:'teleport', desc:'Teleport randomly' },
+  mapping:  { name:'Mapping',   sym:'?',col:'#ffffaa',type:'scroll',eff:'mapping',  desc:'Reveal floor map' },
+  thunderbolt:{name:'Thunderbolt',sym:'?',col:'#ffff00',type:'scroll',eff:'thunder',dmg:50,desc:'Lightning strikes all enemies' },
+
+  goldS:{ name:'Gold Coins', sym:'$',col:'#ffd700',type:'gold',amt:15 },
+  goldL:{ name:'Gold Pile',  sym:'$',col:'#ffaa00',type:'gold',amt:60 },
+};
+
+// ---- Enemy Definitions ----
+const ENEMIES = {
+  rat:     { name:'Rat',        sym:'r',col:'#8b6914',hp:6, atk:2, def:0, xp:5,  floor:1,  spd:6, ai:'chase' },
+  slime:   { name:'Slime',      sym:'s',col:'#66ff66',hp:10,atk:3, def:1, xp:8,  floor:1,  spd:3, ai:'chase' },
+  goblin:  { name:'Goblin',     sym:'g',col:'#88cc44',hp:14,atk:5, def:1, xp:15, floor:1,  spd:6, ai:'chase' },
+  skeleton:{ name:'Skeleton',   sym:'S',col:'#d0d0d0',hp:18,atk:7, def:3, xp:22, floor:3,  spd:5, ai:'chase' },
+  orc:     { name:'Orc',        sym:'O',col:'#558855',hp:28,atk:9, def:4, xp:38, floor:5,  spd:4, ai:'chase' },
+  troll:   { name:'Troll',      sym:'T',col:'#336633',hp:45,atk:13,def:6, xp:65, floor:7,  spd:3, ai:'chase', regen:2 },
+  darkElf: { name:'Dark Elf',   sym:'E',col:'#aa44cc',hp:32,atk:16,def:5, xp:85, floor:9,  spd:7, ai:'ranged' },
+  vampire: { name:'Vampire',    sym:'V',col:'#cc2244',hp:55,atk:19,def:8, xp:125,floor:11, spd:6, ai:'chase', drain:true },
+  lich:    { name:'Lich',       sym:'L',col:'#cc88ff',hp:70,atk:24,def:10,xp:180,floor:13, spd:5, ai:'ranged' },
+  dragon:  { name:'Dragon',     sym:'D',col:'#ff4400',hp:90,atk:28,def:13,xp:250,floor:15, spd:5, ai:'ranged', breath:true },
+  demon:   { name:'Demon',      sym:'&',col:'#ff2200',hp:110,atk:32,def:15,xp:350,floor:18,spd:6, ai:'chase' },
+
+  goblinKing:  { name:'Goblin King',   sym:'G',col:'#aaff44',hp:100, atk:14,def:6, xp:600,  floor:5,  boss:true, spd:5, ai:'boss' },
+  boneDragon:  { name:'Bone Dragon',   sym:'B',col:'#ffffff',hp:200, atk:25,def:12,xp:1200, floor:10, boss:true, spd:4, ai:'boss', breath:true },
+  lichLord:    { name:'Lich Lord',     sym:'Λ',col:'#cc99ff',hp:280, atk:34,def:16,xp:2500, floor:15, boss:true, spd:6, ai:'boss', drain:true },
+  ancientDragon:{ name:'Ancient Dragon',sym:'Ω',col:'#ff2200',hp:400,atk:45,def:22,xp:6000, floor:20, boss:true, spd:5, ai:'boss', breath:true },
+};
+
+// ---- Dungeon Generation ----
+class Room {
+  constructor(x,y,w,h){ this.x=x; this.y=y; this.w=w; this.h=h; }
+  get cx(){ return this.x+Math.floor(this.w/2); }
+  get cy(){ return this.y+Math.floor(this.h/2); }
+  get r(){ return this.x+this.w-1; }
+  get b(){ return this.y+this.h-1; }
+  overlaps(o){ return this.x<=o.r+1&&this.r>=o.x-1&&this.y<=o.b+1&&this.b>=o.y-1; }
+}
+
+function genMap(floor){
+  const map=[];
+  for(let y=0;y<MAP_H;y++) map.push(new Uint8Array(MAP_W));
+
+  const rooms=[];
+  const MIN=4, MAX=Math.min(12, 5+Math.floor(floor/2));
+  for(let t=0;t<300;t++){
+    const w=MIN+Math.floor(Math.random()*(MAX-MIN));
+    const h=MIN+Math.floor(Math.random()*(MAX-MIN));
+    const x=1+Math.floor(Math.random()*(MAP_W-w-2));
+    const y=1+Math.floor(Math.random()*(MAP_H-h-2));
+    const room=new Room(x,y,w,h);
+    if(rooms.some(r=>r.overlaps(room))) continue;
+    rooms.push(room);
+    for(let ry=y;ry<y+h;ry++) for(let rx=x;rx<x+w;rx++) map[ry][rx]=TILE.FLOOR;
+  }
+
+  // Connect with corridors
+  for(let i=1;i<rooms.length;i++){
+    const a=rooms[i-1], b=rooms[i];
+    if(Math.random()<0.5){
+      hCorridor(map,a.cx,b.cx,a.cy);
+      vCorridor(map,a.cy,b.cy,b.cx);
+    } else {
+      vCorridor(map,a.cy,b.cy,a.cx);
+      hCorridor(map,a.cx,b.cx,b.cy);
+    }
+  }
+
+  // Stairs
+  if(floor>1) map[rooms[0].cy][rooms[0].cx]=TILE.STAIR_UP;
+  map[rooms[rooms.length-1].cy][rooms[rooms.length-1].cx]=TILE.STAIR_DOWN;
+
+  return { map, rooms };
+}
+function hCorridor(map,x1,x2,y){
+  for(let x=Math.min(x1,x2);x<=Math.max(x1,x2);x++) if(inBounds(x,y)) map[y][x]=TILE.FLOOR;
+}
+function vCorridor(map,y1,y2,x){
+  for(let y=Math.min(y1,y2);y<=Math.max(y1,y2);y++) if(inBounds(x,y)) map[y][x]=TILE.FLOOR;
+}
+function inBounds(x,y){ return x>=0&&y>=0&&x<MAP_W&&y<MAP_H; }
+
+// ---- FOV ----
+function computeFOV(map, px, py, radius, explored){
+  const visible=new Set();
+  visible.add(px+','+py);
+  explored.add(px+','+py);
+  const RAYS=360;
+  for(let i=0;i<RAYS;i++){
+    const a=i/RAYS*Math.PI*2;
+    const dx=Math.cos(a), dy=Math.sin(a);
+    let rx=px+0.5, ry=py+0.5;
+    for(let d=0;d<radius;d++){
+      rx+=dx; ry+=dy;
+      const tx=Math.floor(rx), ty=Math.floor(ry);
+      if(!inBounds(tx,ty)) break;
+      const k=tx+','+ty;
+      visible.add(k); explored.add(k);
+      if(map[ty][tx]===TILE.WALL) break;
+    }
+  }
+  return visible;
+}
+
+// ---- Game State ----
+let G = {
+  screen: SCR.TITLE,
+  selClass: 0,
+  floor: 1,
+  turn: 0,
+  msgs: [],
+  cam: {x:0,y:0},
+  hs: parseInt(localStorage.getItem('ddhs')||'0'),
+  runs: parseInt(localStorage.getItem('ddruns')||'0'),
+};
+
+let P=null; // player
+let dungeon={ map:[], rooms:[], ents:[], drops:[], vis:new Set(), explored:new Set() };
+let particles=[];
+let dpadBtns={};
+let invBtns={};
+let deadBtns={};
+let titleBtns={};
+let invSel=0;
+
+// ---- Messages ----
+function msg(text, color='#ccc'){
+  G.msgs.unshift({text,color,t:G.turn});
+  if(G.msgs.length>60) G.msgs.pop();
+}
+
+// ---- Player ----
+function mkPlayer(ci){
+  const cl=CLASSES[ci];
+  return {
+    ci, name:cl.name, color:cl.color,
+    x:0, y:0,
+    hp:cl.hp, maxHp:cl.hp,
+    mp:cl.mp, maxMp:cl.mp,
+    atk:cl.atk, def:cl.def, spd:cl.spd, vis:cl.vis,
+    xp:0, level:1, xpNext:60,
+    gold:0, score:0,
+    kills:0, turns:0,
+    weapon:null, armor:null,
+    inv:[], maxInv:12,
+    explored:new Set(),
+    passive:cl.passive,
+    floorsCleared:0,
+    statusEffects:[],
+  };
+}
+
+function pAtk(){ let a=P.atk+(P.weapon?P.weapon.atk||0:0); if(P.passive==='berserker'&&P.hp<P.maxHp*0.3) a=Math.floor(a*1.5); return a; }
+function pDef(){ return P.def+(P.armor?P.armor.def||0:0); }
+function pSpd(){ let s=P.spd+(P.weapon&&P.weapon.spd?P.weapon.spd:0)+(P.armor&&P.armor.spd?P.armor.spd:0); return Math.max(1,s); }
+
+function gainXP(amount){
+  P.xp+=amount; P.score+=amount;
+  while(P.xp>=P.xpNext) levelUp();
+}
+function levelUp(){
+  P.xp-=P.xpNext; P.xpNext=Math.floor(P.xpNext*1.6);
+  P.level++;
+  const cl=CLASSES[P.ci];
+  if(cl.name==='Warrior'){ P.maxHp+=9;P.hp=P.maxHp;P.atk+=2;P.def+=1; }
+  else if(cl.name==='Mage'){ P.maxMp+=10;P.mp=P.maxMp;P.maxHp+=4;P.hp=Math.min(P.hp+4,P.maxHp);P.atk+=1; }
+  else { P.maxHp+=6;P.hp=Math.min(P.hp+6,P.maxHp);P.atk+=2;P.spd+=0.2; }
+  msg(`LEVEL UP! Now level ${P.level}!`,'#ffd700');
+}
+
+// ---- Enemy ----
+function mkEnemy(type,x,y,floor){
+  const d=ENEMIES[type];
+  const scale=1+(floor-1)*0.08;
+  return {
+    type,x,y,
+    name:d.name, sym:d.sym, color:d.color,
+    hp:Math.floor(d.hp*scale), maxHp:Math.floor(d.hp*scale),
+    atk:Math.floor(d.atk*scale), def:d.def,
+    xp:d.xp, spd:d.spd, ai:d.ai,
+    boss:d.boss||false,
+    regen:d.regen||0, drain:d.drain||false,
+    breath:d.breath||false,
+    frozen:0, stunned:0,
+    id:Math.random(),
+  };
+}
+
+// ---- Item ----
+function mkItem(id,x,y){
+  const d=ITEMS[id];
+  return Object.assign({},d,{id,x,y});
+}
+
+// ---- Dungeon Load ----
+function loadFloor(fl){
+  G.floor=fl;
+  const {map,rooms}=genMap(fl);
+  dungeon.map=map; dungeon.rooms=rooms;
+
+  P.x=rooms[0].cx; P.y=rooms[0].cy;
+  dungeon.explored=P.explored=new Set();
+  dungeon.vis=computeFOV(map,P.x,P.y,P.vis,dungeon.explored);
+
+  dungeon.ents=spawnEnemies(rooms,fl);
+  dungeon.drops=spawnItems(rooms,fl);
+
+  if(fl>1){
+    const h=Math.floor(P.maxHp*0.3);
+    P.hp=Math.min(P.maxHp,P.hp+h);
+    P.mp=Math.min(P.maxMp,P.mp+Math.floor(P.maxMp*0.5));
+    P.floorsCleared++;
+    P.score+=100*fl;
+    msg(`Floor ${fl}. Restored some HP & MP.`,'#88ff88');
+  }
+  updateCam();
+}
+
+function spawnEnemies(rooms,fl){
+  const ents=[];
+  const avail=Object.entries(ENEMIES).filter(([k,v])=>!v.boss&&v.floor<=fl).map(([k])=>k);
+  const count=6+fl*2+Math.floor(rooms.length*0.7);
+  for(let i=0;i<count;i++){
+    const room=rooms[1+Math.floor(Math.random()*(rooms.length-1))];
+    if(!room) continue;
+    let ex,ey,tries=0;
+    do{ ex=room.x+1+Math.floor(Math.random()*(room.w-2)); ey=room.y+1+Math.floor(Math.random()*(room.h-2)); tries++; }
+    while(tries<20&&ents.some(e=>e.x===ex&&e.y===ey));
+    if(tries>=20) continue;
+    const t=avail[Math.floor(Math.random()*avail.length)];
+    ents.push(mkEnemy(t,ex,ey,fl));
+  }
+  // Boss
+  if(fl%5===0){
+    const lastRoom=rooms[rooms.length-1];
+    const bossTypes={5:'goblinKing',10:'boneDragon',15:'lichLord',20:'ancientDragon'};
+    const btype=bossTypes[fl]||'ancientDragon';
+    ents.push(mkEnemy(btype,lastRoom.cx,lastRoom.cy,fl));
+    msg(`A ${ENEMIES[btype].name} lurks on this floor!`,'#ff4444');
+  }
+  return ents;
+}
+
+function spawnItems(rooms,fl){
+  const drops=[];
+  const pool=['healSmall','healSmall','healSmall','goldS','goldS'];
+  if(fl>=2) pool.push('mana','mana','dagger','sword','leather');
+  if(fl>=3) pool.push('fireball','freeze','iceblast','goldL');
+  if(fl>=4) pool.push('chain','axe','bow','teleport');
+  if(fl>=5) pool.push('strength','mapping','healBig');
+  if(fl>=7) pool.push('plate','flameSword','speed','thunderbolt');
+  if(fl>=10) pool.push('dragonscale','voidBlade','healBig','strength');
+
+  const count=4+Math.floor(rooms.length*0.5);
+  for(let i=0;i<count;i++){
+    const room=rooms[Math.floor(Math.random()*rooms.length)];
+    let ix,iy,tries=0;
+    do{ ix=room.x+1+Math.floor(Math.random()*(room.w-2)); iy=room.y+1+Math.floor(Math.random()*(room.h-2)); tries++; }
+    while(tries<20&&drops.some(d=>d.x===ix&&d.y===iy));
+    if(tries>=20) continue;
+    const id=pool[Math.floor(Math.random()*pool.length)];
+    drops.push(mkItem(id,ix,iy));
+  }
+  return drops;
+}
+
+// ---- Start Game ----
+function startGame(ci){
+  P=mkPlayer(ci);
+  G.floor=1; G.turn=0; G.msgs=[];
+  loadFloor(1);
+  const wpn=mkItem(CLASSES[ci].startWpn,0,0);
+  equipItem(wpn,false);
+  P.inv.push(mkItem('healSmall',0,0));
+  P.inv.push(mkItem('healSmall',0,0));
+  G.screen=SCR.GAME;
+  msg(`${P.name} enters the dungeon! Find the stairs [>].`,'#ffd700');
+}
+
+// ---- Camera ----
+function updateCam(){
+  const vw=Math.floor(W/TSIZE), vh=Math.floor((H-UI_TOP-UI_BTM)/TSIZE);
+  G.cam.x=Math.max(0,Math.min(MAP_W-vw, P.x-Math.floor(vw/2)));
+  G.cam.y=Math.max(0,Math.min(MAP_H-vh, P.y-Math.floor(vh/2)));
+}
+
+// ---- Combat ----
+function tryMove(dx,dy){
+  if(G.screen!==SCR.GAME) return;
+  const nx=P.x+dx, ny=P.y+dy;
+  if(!inBounds(nx,ny)||dungeon.map[ny][nx]===TILE.WALL) return;
+
+  const enemy=dungeon.ents.find(e=>e.x===nx&&e.y===ny&&e.hp>0);
+  if(enemy){ attackEnemy(enemy); endTurn(); return; }
+
+  P.x=nx; P.y=ny;
+
+  // Gold auto-pickup
+  const gi=dungeon.drops.findIndex(d=>d.x===nx&&d.y===ny&&d.type==='gold');
+  if(gi>=0){ const g=dungeon.drops[gi]; P.gold+=g.amt; P.score+=g.amt; msg(`+${g.amt} gold`,'#ffd700'); dungeon.drops.splice(gi,1); }
+
+  // Notify other items
+  const hasItem=dungeon.drops.some(d=>d.x===nx&&d.y===ny);
+  if(hasItem) msg('Item here — tap [Pick Up] or open inventory','#aaffaa');
+
+  // Stairs notification
+  const t=dungeon.map[ny][nx];
+  if(t===TILE.STAIR_DOWN) msg('Stairs down [>] — tap [Stairs] to descend','#ffd700');
+  if(t===TILE.STAIR_UP)   msg('Stairs up [<] — tap [Stairs] to ascend','#aaffaa');
+
+  endTurn();
+}
+
+function attackEnemy(enemy){
+  if(enemy.frozen>0){ enemy.frozen--; msg(`${enemy.name} is frozen!`,'#88ddff'); }
+  let dmg=Math.max(1, pAtk()-enemy.def+rng(-1,2));
+  let crit=false;
+  const cc=P.passive==='shadow'?0.3:0.1;
+  if(Math.random()<cc){ dmg=Math.floor(dmg*2); crit=true; }
+  enemy.hp-=dmg;
+  msg(`You hit ${enemy.name} for ${dmg}${crit?' CRIT!':''}.`, crit?'#ffd700':'#ffaa44');
+  spawnPart(enemy.x,enemy.y,dmg.toString(),crit?'#ffd700':'#ff6644');
+  if(enemy.hp<=0) killEnemy(enemy);
+}
+
+function killEnemy(e){
+  dungeon.ents=dungeon.ents.filter(x=>x!==e);
+  gainXP(e.xp); P.kills++;
+  P.score+=e.xp*2;
+  msg(`${e.name} slain! +${e.xp}XP`,'#aaffaa');
+  // Loot drop
+  if(Math.random()<0.35){
+    const pool=['healSmall','goldS','goldS'];
+    if(G.floor>=3) pool.push('mana','fireball','iceblast');
+    if(G.floor>=6) pool.push('goldL','strength');
+    dungeon.drops.push(mkItem(pool[Math.floor(Math.random()*pool.length)],e.x,e.y));
+  }
+  if(e.boss){
+    msg('BOSS DEFEATED! Incredible!','#ffd700');
+    P.score+=5000;
+    dungeon.drops.push(mkItem('healBig',e.x,e.y));
+    dungeon.drops.push(mkItem('strength',e.x,e.y));
+  }
+}
+
+function enemyHit(e){
+  if(P.passive==='shadow'&&Math.random()<0.25){ msg(`You dodge ${e.name}'s attack!`,'#aaffaa'); return; }
+  let dmg=Math.max(1, e.atk - pDef() + rng(-1,2));
+  if(e.drain){ e.hp=Math.min(e.maxHp,e.hp+Math.floor(dmg/2)); }
+  P.hp-=dmg;
+  msg(`${e.name} hits you for ${dmg}.`,'#ff6666');
+  spawnPart(P.x,P.y,dmg.toString(),'#ff2222');
+  if(P.hp<=0) die();
+}
+
+function doEnemyTurns(){
+  const alive=dungeon.ents.filter(e=>e.hp>0);
+  for(const e of alive){
+    if(e.hp<=0) continue;
+    if(e.frozen>0){ e.frozen--; continue; }
+    if(e.stunned>0){ e.stunned--; continue; }
+    if(e.regen) e.hp=Math.min(e.maxHp,e.hp+e.regen);
+
+    const vis=dungeon.vis.has(e.x+','+e.y);
+    if(!vis){
+      // Wander
+      if(Math.random()<0.25){ const [dx,dy]=[[0,1],[0,-1],[1,0],[-1,0]][Math.floor(Math.random()*4)]; const nx=e.x+dx,ny=e.y+dy; if(canMove(nx,ny,e)) { e.x=nx; e.y=ny; } }
+      continue;
+    }
+
+    const dist=Math.abs(e.x-P.x)+Math.abs(e.y-P.y);
+    if(dist<=1){ enemyHit(e); if(P.hp<=0) return; }
+    else{
+      // Ranged attack
+      if((e.breath||e.ai==='ranged')&&dist<=5){
+        const dmg=Math.max(1,Math.floor(e.atk*0.65)-pDef()+rng(-1,2));
+        P.hp-=dmg;
+        msg(`${e.name} attacks from range for ${dmg}!`,'#ff8888');
+        spawnPart(P.x,P.y,dmg.toString(),'#ff4400');
+        if(P.hp<=0){ die(); return; }
+        continue;
+      }
+      // Chase
+      let best=dist, bx=e.x, by=e.y;
+      for(const [ddx,ddy] of [[0,1],[0,-1],[1,0],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]]){
+        const nx=e.x+ddx, ny=e.y+ddy;
+        if(!canMove(nx,ny,e)) continue;
+        const d=Math.abs(nx-P.x)+Math.abs(ny-P.y);
+        if(d<best){ best=d; bx=nx; by=ny; }
+      }
+      if(bx===P.x&&by===P.y){ enemyHit(e); if(P.hp<=0) return; }
+      else { e.x=bx; e.y=by; }
+    }
+  }
+}
+
+function canMove(nx,ny,self){
+  if(!inBounds(nx,ny)) return false;
+  if(dungeon.map[ny][nx]===TILE.WALL) return false;
+  if(nx===P.x&&ny===P.y) return true;
+  if(dungeon.ents.some(e=>e!==self&&e.x===nx&&e.y===ny&&e.hp>0)) return false;
+  return true;
+}
+
+function endTurn(){
+  G.turn++;
+  doEnemyTurns();
+  if(G.screen!==SCR.GAME) return;
+  dungeon.vis=computeFOV(dungeon.map,P.x,P.y,P.vis,dungeon.explored);
+  updateCam();
+  P.turns++;
+  if(G.turn%20===0&&P.hp<P.maxHp) P.hp=Math.min(P.maxHp,P.hp+1);
+  if(G.turn%10===0&&P.mp<P.maxMp) P.mp=Math.min(P.maxMp,P.mp+1);
+}
+
+function die(){
+  G.screen=SCR.DEAD;
+  const sc=P.score+P.gold;
+  if(sc>G.hs){ G.hs=sc; localStorage.setItem('ddhs',sc); }
+  G.runs++;
+  localStorage.setItem('ddruns',G.runs);
+}
+
+// ---- Stairs ----
+function useStairs(){
+  const t=dungeon.map[P.y][P.x];
+  if(t===TILE.STAIR_DOWN) loadFloor(G.floor+1);
+  else if(t===TILE.STAIR_UP&&G.floor>1) loadFloor(G.floor-1);
+  else msg('No stairs here.','#888');
+}
+
+// ---- Items ----
+function pickupAt(){
+  const idx=dungeon.drops.findIndex(d=>d.x===P.x&&d.y===P.y&&d.type!=='gold');
+  if(idx<0){ msg('Nothing to pick up here.','#888'); return; }
+  const it=dungeon.drops[idx];
+  if(P.inv.length>=P.maxInv){ msg('Inventory full!','#ff8888'); return; }
+  P.inv.push(it);
+  dungeon.drops.splice(idx,1);
+  msg(`Picked up ${it.name}.`,'#aaffaa');
+  endTurn();
+}
+
+function equipItem(item, removeFromInv=true){
+  if(removeFromInv) P.inv=P.inv.filter(i=>i!==item);
+  if(item.type==='weapon'){
+    if(P.weapon) P.inv.push(P.weapon);
+    P.weapon=item;
+    msg(`Equipped ${item.name}.`,'#aaffaa');
+  } else if(item.type==='armor'){
+    if(P.armor) P.inv.push(P.armor);
+    P.armor=item;
+    msg(`Equipped ${item.name}.`,'#aaffaa');
+  }
+}
+
+function useItem(item){
+  if(item.type==='weapon'||item.type==='armor'){ equipItem(item); }
+  else if(item.type==='potion'){ usePotion(item); P.inv=P.inv.filter(i=>i!==item); }
+  else if(item.type==='scroll'){ useScroll(item); P.inv=P.inv.filter(i=>i!==item); }
+  endTurn();
+}
+
+function usePotion(it){
+  if(it.eff==='heal'){ const h=Math.min(it.amt,P.maxHp-P.hp); P.hp+=h; msg(`Healed ${h} HP`,'#ff88aa'); spawnPart(P.x,P.y,'+'+h,'#ff4477'); }
+  else if(it.eff==='healFull'){ const h=P.maxHp-P.hp; P.hp=P.maxHp; msg(`Fully healed! +${h} HP`,'#ff4477'); }
+  else if(it.eff==='mana'){ const m=Math.min(it.amt,P.maxMp-P.mp); P.mp+=m; msg(`Restored ${m} MP`,'#88aaff'); }
+  else if(it.eff==='atk'){ P.atk+=it.amt; msg(`+${it.amt} ATK permanently!`,'#ffd700'); }
+  else if(it.eff==='spd'){ P.spd+=it.amt; msg(`+${it.amt} SPD permanently!`,'#88ffcc'); }
+}
+
+function useScroll(it){
+  if(it.eff==='fireball'||it.eff==='thunder'){
+    let n=0;
+    for(const e of [...dungeon.ents]){
+      if(Math.abs(e.x-P.x)+Math.abs(e.y-P.y)<=4){ e.hp-=it.dmg; spawnPart(e.x,e.y,it.dmg.toString(),'#ff6600'); n++; if(e.hp<=0) killEnemy(e); }
+    }
+    msg(`${it.name}! Hit ${n} enemies for ${it.dmg} each!`,'#ff6600');
+    P.mp=Math.max(0,P.mp-5);
+  } else if(it.eff==='freeze'){
+    let n=0;
+    for(const e of dungeon.ents){ if(Math.abs(e.x-P.x)+Math.abs(e.y-P.y)<=5){ e.frozen=it.dur; n++; } }
+    msg(`Frozen ${n} enemies for ${it.dur} turns!`,'#66ddff');
+  } else if(it.eff==='teleport'){
+    const r=dungeon.rooms[Math.floor(Math.random()*dungeon.rooms.length)];
+    P.x=r.cx; P.y=r.cy;
+    dungeon.vis=computeFOV(dungeon.map,P.x,P.y,P.vis,dungeon.explored);
+    updateCam();
+    msg('Teleported!','#bb66ff');
+  } else if(it.eff==='mapping'){
+    for(let y=0;y<MAP_H;y++) for(let x=0;x<MAP_W;x++) if(dungeon.map[y][x]!==TILE.WALL) dungeon.explored.add(x+','+y);
+    msg('Entire floor revealed!','#ffffaa');
+  }
+}
+
+function quickHeal(){
+  const idx=P.inv.findIndex(i=>i.type==='potion'&&(i.eff==='heal'||i.eff==='healFull'));
+  if(idx>=0){ usePotion(P.inv[idx]); P.inv.splice(idx,1); endTurn(); }
+  else msg('No healing potions!','#ff8888');
+}
+
+// ---- Particles ----
+function spawnPart(tx,ty,text,color){
+  particles.push({tx,ty,text,color,life:1,vy:-0.025,age:0});
+}
+function tickParticles(){
+  particles=particles.filter(p=>p.life>0);
+  for(const p of particles){ p.age+=0.06; p.life-=0.04; p.ty+=p.vy; }
+}
+
+// ---- Helpers ----
+function rng(lo,hi){ return lo+Math.floor(Math.random()*(hi-lo+1)); }
+function roundRect(x,y,w,h,r){
+  X.beginPath();
+  X.moveTo(x+r,y); X.lineTo(x+w-r,y);
+  X.quadraticCurveTo(x+w,y,x+w,y+r);
+  X.lineTo(x+w,y+h-r);
+  X.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  X.lineTo(x+r,y+h);
+  X.quadraticCurveTo(x,y+h,x,y+h-r);
+  X.lineTo(x,y+r);
+  X.quadraticCurveTo(x,y,x+r,y);
+  X.closePath();
+}
+function hit(b,x,y){ return b&&x>=b.x&&y>=b.y&&x<=b.x+b.w&&y<=b.y+b.h; }
+
+// ---- Tile size / Layout ----
+let TSIZE=24, UI_TOP=85, UI_BTM=195;
+function calcLayout(){
+  TSIZE=Math.floor(Math.min(W,H*0.8)/22);
+  TSIZE=Math.max(16,Math.min(36,TSIZE));
+}
+
+// ================================================================
+// RENDER
+// ================================================================
+let ta=0; // title animation
+
+function render(){
+  calcLayout();
+  X.clearRect(0,0,W,H);
+  if(G.screen===SCR.TITLE) renderTitle();
+  else if(G.screen===SCR.GAME)  renderGame();
+  else if(G.screen===SCR.INV)   renderInv();
+  else if(G.screen===SCR.DEAD)  renderDead();
+}
+
+// ---- Title ----
+function renderTitle(){
+  ta+=0.018;
+  X.fillStyle='#09091a'; X.fillRect(0,0,W,H);
+
+  // Starfield background
+  X.fillStyle='rgba(255,255,255,0.6)';
+  for(let i=0;i<80;i++){
+    const sx=(Math.sin(i*7.3+ta)*0.5+0.5)*W;
+    const sy=(Math.sin(i*3.7+ta*0.3)*0.5+0.5)*H;
+    X.fillRect(sx,sy,1,1);
+  }
+
+  // Title
+  const ty=H*0.12;
+  X.save(); X.shadowColor='#ffd700'; X.shadowBlur=30;
+  X.fillStyle='#ffd700';
+  X.font=`bold ${Math.floor(W*0.115)}px monospace`;
+  X.textAlign='center'; X.textBaseline='alphabetic';
+  X.fillText('DUNGEON',W/2,ty+H*0.1);
+  X.fillStyle='#ff8844';
+  X.fillText('DEPTHS',W/2,ty+H*0.21);
+  X.restore();
+  X.fillStyle='#6666aa'; X.font=`${Math.floor(W*0.036)}px monospace`;
+  X.fillText('A Roguelike for Long Flights',W/2,ty+H*0.29);
+
+  // Class cards
+  const CY=H*0.42;
+  X.fillStyle='#ffffff'; X.font=`bold ${Math.floor(W*0.044)}px monospace`;
+  X.fillText('Choose Your Class',W/2,CY);
+
+  const BW=Math.min(W*0.27,140), BH=Math.min(H*0.17,130);
+  const GAP=W*0.03;
+  const total=CLASSES.length*BW+(CLASSES.length-1)*GAP;
+  const sx=(W-total)/2;
+  titleBtns={};
+
+  for(let i=0;i<CLASSES.length;i++){
+    const cl=CLASSES[i];
+    const bx=sx+i*(BW+GAP), by=CY+18;
+    const sel=G.selClass===i;
+    titleBtns['cls'+i]={x:bx,y:by,w:BW,h:BH,ci:i};
+    X.fillStyle=sel?'#1c1c3c':'#10101e';
+    X.strokeStyle=sel?cl.color:'#333355'; X.lineWidth=sel?3:1;
+    roundRect(bx,by,BW,BH,8); X.fill(); X.stroke();
+    X.save(); if(sel){ X.shadowColor=cl.color; X.shadowBlur=15; }
+    X.fillStyle=cl.color; X.font=`bold ${Math.floor(BW*0.28)}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(cl.icon,bx+BW/2,by+BH*0.3);
+    X.restore();
+    X.fillStyle=sel?'#fff':'#aaaacc'; X.font=`bold ${Math.floor(BW*0.14)}px monospace`;
+    X.fillText(cl.name,bx+BW/2,by+BH*0.55);
+    X.fillStyle='#666688'; X.font=`${Math.floor(BW*0.1)}px monospace`;
+    const b=CLASSES[i]; X.fillText(`HP:${b.hp} ATK:${b.atk}`,bx+BW/2,by+BH*0.71);
+    X.fillText(`DEF:${b.def} SPD:${b.spd}`,bx+BW/2,by+BH*0.84);
+  }
+
+  // Passive description
+  if(G.selClass>=0){
+    const cl=CLASSES[G.selClass];
+    X.fillStyle='#8888bb'; X.font=`${Math.floor(W*0.032)}px monospace`;
+    X.fillText(cl.passive.toUpperCase()+': '+cl.passiveDesc,W/2,H*0.75);
+  }
+
+  // Start button
+  const bW=Math.min(W*0.55,230), bH=54, bX=(W-bW)/2, bY=H*0.81;
+  const pulse=Math.sin(ta*3)*0.15+0.85;
+  titleBtns['start']={x:bX,y:bY,w:bW,h:bH};
+  X.fillStyle=`rgba(255,200,0,${pulse})`; X.strokeStyle='#ffd700'; X.lineWidth=2;
+  roundRect(bX,bY,bW,bH,12); X.fill(); X.stroke();
+  X.fillStyle='#1a1200'; X.font=`bold ${Math.floor(bH*0.46)}px monospace`;
+  X.textAlign='center'; X.textBaseline='middle';
+  X.fillText('▶  START GAME',W/2,bY+bH/2);
+
+  // Footer
+  X.fillStyle='#555577'; X.font=`${Math.floor(W*0.028)}px monospace`;
+  X.fillText(`Best: ${G.hs.toLocaleString()}  •  Runs: ${G.runs}`,W/2,H-14);
+}
+
+// ---- Game ----
+function renderGame(){
+  if(!P) return;
+  const VW=Math.floor(W/TSIZE);
+  const VH=Math.floor((H-UI_TOP-UI_BTM)/TSIZE);
+  const mapTop=UI_TOP;
+
+  // Background
+  X.fillStyle='#000'; X.fillRect(0,0,W,H);
+
+  // Tiles
+  X.textAlign='center'; X.textBaseline='middle'; X.font=`${TSIZE}px monospace`;
+  for(let vy=0;vy<VH;vy++){
+    for(let vx=0;vx<VW;vx++){
+      const mx=vx+G.cam.x, my=vy+G.cam.y;
+      if(!inBounds(mx,my)) continue;
+      const k=mx+','+my;
+      const isVis=dungeon.vis.has(k), isExp=dungeon.explored.has(k);
+      if(!isExp) continue;
+      const tile=dungeon.map[my][mx];
+      const px=vx*TSIZE, py=mapTop+vy*TSIZE;
+      let bg,fg,ch;
+      if(!isVis){
+        bg=COL.dark; fg='#2a2a3a';
+        if(tile===TILE.STAIR_DOWN) ch='>';
+        else if(tile===TILE.STAIR_UP) ch='<';
+        else if(tile===TILE.WALL) ch='';
+        else ch='.';
+      } else {
+        switch(tile){
+          case TILE.WALL: bg=COL.wallLit; fg='#2a2a44'; ch='#'; break;
+          case TILE.FLOOR: bg=COL.floorLit; fg='#484848'; ch='.'; break;
+          case TILE.STAIR_DOWN: bg='#1a1400'; fg=COL.stairD; ch='>'; break;
+          case TILE.STAIR_UP: bg='#0a1800'; fg=COL.stairU; ch='<'; break;
+          default: bg='#000'; fg='#333'; ch='?'; break;
+        }
+      }
+      X.fillStyle=bg; X.fillRect(px,py,TSIZE,TSIZE);
+      if(ch){ X.fillStyle=fg; X.fillText(ch,px+TSIZE/2,py+TSIZE/2); }
+    }
+  }
+
+  // Items
+  for(const it of dungeon.drops){
+    const k=it.x+','+it.y;
+    if(!dungeon.vis.has(k)&&!dungeon.explored.has(k)) continue;
+    const vx=it.x-G.cam.x, vy=it.y-G.cam.y;
+    if(vx<0||vy<0||vx>=VW||vy>=VH) continue;
+    X.fillStyle=dungeon.vis.has(k)?it.col:'#553a00';
+    X.font=`${TSIZE*0.85}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(it.sym,vx*TSIZE+TSIZE/2,mapTop+vy*TSIZE+TSIZE/2);
+  }
+
+  // Enemies
+  for(const e of dungeon.ents){
+    if(e.hp<=0) continue;
+    if(!dungeon.vis.has(e.x+','+e.y)) continue;
+    const vx=e.x-G.cam.x, vy=e.y-G.cam.y;
+    if(vx<0||vy<0||vx>=VW||vy>=VH) continue;
+    const px=vx*TSIZE, py=mapTop+vy*TSIZE;
+    X.save();
+    if(e.boss){ X.shadowColor=e.color; X.shadowBlur=18; }
+    X.fillStyle=e.color; X.font=`bold ${TSIZE*0.9}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(e.sym,px+TSIZE/2,py+TSIZE/2);
+    X.restore();
+    // HP bar
+    if(e.hp<e.maxHp){
+      const bw=TSIZE-2;
+      X.fillStyle='#440000'; X.fillRect(px+1,py+TSIZE-4,bw,3);
+      X.fillStyle='#ff3333'; X.fillRect(px+1,py+TSIZE-4,Math.floor(bw*e.hp/e.maxHp),3);
+    }
+  }
+
+  // Player
+  {
+    const vx=P.x-G.cam.x, vy=P.y-G.cam.y;
+    X.save(); X.shadowColor=P.color; X.shadowBlur=14;
+    X.fillStyle=P.color; X.font=`bold ${TSIZE*0.9}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText('@',vx*TSIZE+TSIZE/2,mapTop+vy*TSIZE+TSIZE/2);
+    X.restore();
+  }
+
+  // Particles
+  for(const p of particles){
+    const vx=p.tx-G.cam.x, vy=p.ty-G.cam.y;
+    X.globalAlpha=p.life;
+    X.fillStyle=p.color; X.font=`bold ${Math.floor(TSIZE*0.6)}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(p.text,vx*TSIZE+TSIZE/2,mapTop+(vy-p.age)*TSIZE);
+    X.globalAlpha=1;
+  }
+
+  // ---- Top Stats ----
+  X.fillStyle='#0c0c1e'; X.fillRect(0,0,W,UI_TOP);
+  X.strokeStyle='#2a2a44'; X.lineWidth=1;
+  X.beginPath(); X.moveTo(0,UI_TOP); X.lineTo(W,UI_TOP); X.stroke();
+
+  const BH=18, gap=4;
+  const BW=Math.floor((W-16)/2)-6;
+  const hpR=P.hp/P.maxHp, mpR=P.mp/P.maxMp, xpR=P.xp/P.xpNext;
+  const hpC=hpR>0.5?'#44cc44':hpR>0.25?'#ffaa00':'#ff3333';
+  drawBar(8,8,BW,BH,hpR,hpC,'#1a0000',`♥ ${P.hp}/${P.maxHp}`);
+  drawBar(8,8+BH+gap,BW,BH,mpR,'#4488ff','#00001a',`✦ ${P.mp}/${P.maxMp}`);
+  drawBar(8,8+(BH+gap)*2,BW,BH,xpR,'#aa88ff','#0e0022',`XP ${P.xp}/${P.xpNext}`);
+
+  const rx=W/2+8;
+  X.fillStyle=P.color; X.font=`bold ${BH*0.85}px monospace`;
+  X.textAlign='left'; X.textBaseline='top';
+  X.fillText(`${P.name}  Lv${P.level}`,rx,6);
+  X.fillStyle='#8888aa'; X.font=`${BH*0.8}px monospace`;
+  X.fillText(`Floor ${G.floor}  Turn ${G.turn}`,rx,6+BH+gap);
+  X.fillStyle='#ffd700';
+  X.fillText(`Gold:${P.gold}  Score:${P.score.toLocaleString()}`,rx,6+(BH+gap)*2);
+  X.fillStyle='#aaaacc';
+  X.fillText(`ATK:${pAtk()} DEF:${pDef()} SPD:${pSpd().toFixed(0)}`,rx,6+(BH+gap)*3);
+
+  // ---- Bottom UI ----
+  const btmY=H-UI_BTM;
+  X.fillStyle='#0c0c1e'; X.fillRect(0,btmY,W,UI_BTM);
+  X.strokeStyle='#2a2a44';
+  X.beginPath(); X.moveTo(0,btmY); X.lineTo(W,btmY); X.stroke();
+
+  // Messages
+  const msgH=62;
+  X.fillStyle='#07070f'; X.fillRect(0,btmY,W,msgH);
+  X.font=`${Math.floor(W*0.027)}px monospace`;
+  X.textAlign='left'; X.textBaseline='top';
+  for(let i=0;i<Math.min(3,G.msgs.length);i++){
+    X.globalAlpha=1-i*0.32; X.fillStyle=G.msgs[i].color;
+    X.fillText(G.msgs[i].text.substring(0,58),8,btmY+4+i*20);
+  }
+  X.globalAlpha=1;
+
+  renderDpad(btmY+msgH+4);
+  tickParticles();
+}
+
+function drawBar(x,y,w,h,ratio,fg,bg,label){
+  X.fillStyle=bg; X.fillRect(x,y,w,h);
+  X.fillStyle=fg; X.fillRect(x,y,Math.floor(w*ratio),h);
+  X.strokeStyle='#333355'; X.lineWidth=1; X.strokeRect(x,y,w,h);
+  X.fillStyle='#fff'; X.font=`bold ${Math.floor(h*0.72)}px monospace`;
+  X.textAlign='center'; X.textBaseline='middle';
+  X.fillText(label,x+w/2,y+h/2);
+}
+
+function renderDpad(y){
+  dpadBtns={};
+  const BS=Math.min(Math.floor(W*0.127),52);
+  const G2=3;
+  const dpadX=Math.floor(W*0.06), dpadY=y+4;
+
+  const dirs=[
+    {dx:-1,dy:-1,l:'↖',r:0,c:0},{dx:0,dy:-1,l:'↑',r:0,c:1},{dx:1,dy:-1,l:'↗',r:0,c:2},
+    {dx:-1,dy:0, l:'←',r:1,c:0},{dx:0,dy:0, l:'·',r:1,c:1},{dx:1,dy:0, l:'→',r:1,c:2},
+    {dx:-1,dy:1, l:'↙',r:2,c:0},{dx:0,dy:1, l:'↓',r:2,c:1},{dx:1,dy:1, l:'↘',r:2,c:2},
+  ];
+  for(const d of dirs){
+    const bx=dpadX+d.c*(BS+G2), by=dpadY+d.r*(BS+G2);
+    dpadBtns[d.dx+','+d.dy]={x:bx,y:by,w:BS,h:BS};
+    const center=d.dx===0&&d.dy===0;
+    X.fillStyle=center?'#1a1a3a':'#13132a';
+    X.strokeStyle=center?'#6666cc':'#333355'; X.lineWidth=1;
+    roundRect(bx,by,BS,BS,5); X.fill(); X.stroke();
+    X.fillStyle=center?'#9999dd':'#6666aa';
+    X.font=`${BS*0.5}px monospace`; X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(d.l,bx+BS/2,by+BS/2);
+  }
+
+  // Action buttons
+  const actX=W*0.62, actY=dpadY;
+  const aW=Math.min(Math.floor(W*0.345),148), aH=Math.floor(BS*0.87), aG=5;
+  const actions=[
+    {id:'pickup',l:'▲ Pick Up',bg:'#1a2a1a',border:'#446644'},
+    {id:'stairs',l:'▼ Stairs', bg:'#1a1a2a',border:'#446688'},
+    {id:'potion',l:'♥ Heal',   bg:'#2a1a1a',border:'#884444'},
+    {id:'inv',   l:'⚔ Items',  bg:'#1a1a2a',border:'#446688'},
+  ];
+  for(let i=0;i<actions.length;i++){
+    const a=actions[i];
+    const bx=actX, by=actY+i*(aH+aG);
+    dpadBtns[a.id]={x:bx,y:by,w:aW,h:aH};
+    X.fillStyle=a.bg; X.strokeStyle=a.border; X.lineWidth=1;
+    roundRect(bx,by,aW,aH,6); X.fill(); X.stroke();
+    X.fillStyle='#bbbbdd'; X.font=`${aH*0.4}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText(a.l,bx+aW/2,by+aH/2);
+  }
+}
+
+// ---- Inventory ----
+function renderInv(){
+  X.fillStyle='#080814'; X.fillRect(0,0,W,H);
+  invBtns={};
+
+  // Header
+  X.fillStyle='#fff'; X.font=`bold ${Math.floor(W*0.06)}px monospace`;
+  X.textAlign='center'; X.textBaseline='top';
+  X.fillText('INVENTORY',W/2,14);
+
+  // Equipment slots
+  const slots=[{l:'Weapon',it:P.weapon},{l:'Armor',it:P.armor}];
+  let y=72;
+  X.font=`${Math.floor(W*0.038)}px monospace`; X.textAlign='left';
+  for(const s of slots){
+    X.fillStyle='#555577'; X.fillText(s.l+':',14,y);
+    X.fillStyle=s.it?s.it.col:'#333355';
+    X.fillText(s.it?s.it.name:'(empty)',14+W*0.22,y);
+    y+=34;
+  }
+  y+=6;
+  X.strokeStyle='#222244'; X.lineWidth=1;
+  X.beginPath(); X.moveTo(0,y); X.lineTo(W,y); X.stroke();
+  y+=10;
+
+  X.fillStyle='#666688'; X.font=`${Math.floor(W*0.034)}px monospace`;
+  X.fillText(`Bag (${P.inv.length}/${P.maxInv})`,14,y);
+  y+=28;
+
+  const IH=52, IG=4;
+  for(let i=0;i<P.inv.length;i++){
+    const it=P.inv[i], sel=invSel===i;
+    const bx=8, by=y+i*(IH+IG), bw=W-16, bh=IH;
+    invBtns['item'+i]={x:bx,y:by,w:bw,h:bh,i};
+    X.fillStyle=sel?'#181830':'#0e0e22';
+    X.strokeStyle=sel?'#5555aa':'#252540'; X.lineWidth=sel?2:1;
+    roundRect(bx,by,bw,bh,6); X.fill(); X.stroke();
+    X.fillStyle=it.col; X.font=`bold ${IH*0.6}px monospace`;
+    X.textAlign='left'; X.textBaseline='middle';
+    X.fillText(it.sym,bx+10,by+IH/2);
+    X.fillStyle='#ddddee'; X.font=`bold ${IH*0.3}px monospace`;
+    X.fillText(it.name,bx+38,by+IH*0.3);
+    X.fillStyle='#8888aa'; X.font=`${IH*0.24}px monospace`;
+    X.fillText(it.desc,bx+38,by+IH*0.7);
+    if(sel){
+      const ubW=74, ubH=28, ubX=bx+bw-ubW-8, ubY=by+(bh-ubH)/2;
+      invBtns['use'+i]={x:ubX,y:ubY,w:ubW,h:ubH,i};
+      X.fillStyle='#1a3a1a'; X.strokeStyle='#44cc44'; X.lineWidth=1;
+      roundRect(ubX,ubY,ubW,ubH,5); X.fill(); X.stroke();
+      X.fillStyle='#aaffaa'; X.font=`${ubH*0.44}px monospace`;
+      X.textAlign='center'; X.textBaseline='middle';
+      const lbl=(it.type==='weapon'||it.type==='armor')?'EQUIP':'USE';
+      X.fillText(lbl,ubX+ubW/2,ubY+ubH/2);
+    }
+  }
+  if(P.inv.length===0){
+    X.fillStyle='#333355'; X.font=`${Math.floor(W*0.04)}px monospace`;
+    X.textAlign='center'; X.textBaseline='middle';
+    X.fillText('Empty bag',W/2,y+50);
+  }
+
+  // Back button
+  const backH=50, backY=H-backH-8;
+  invBtns['back']={x:8,y:backY,w:W-16,h:backH};
+  X.fillStyle='#1e1010'; X.strokeStyle='#554433'; X.lineWidth=1;
+  roundRect(8,backY,W-16,backH,8); X.fill(); X.stroke();
+  X.fillStyle='#ddbbaa'; X.font=`bold ${backH*0.44}px monospace`;
+  X.textAlign='center'; X.textBaseline='middle';
+  X.fillText('◄  BACK',W/2,backY+backH/2);
+}
+
+// ---- Dead screen ----
+function renderDead(){
+  deadBtns={};
+  X.fillStyle='#06000a'; X.fillRect(0,0,W,H);
+  X.save(); X.shadowColor='#ff0022'; X.shadowBlur=40;
+  X.fillStyle='#ff2233'; X.font=`bold ${Math.floor(W*0.13)}px monospace`;
+  X.textAlign='center'; X.textBaseline='middle';
+  X.fillText('YOU DIED',W/2,H*0.18);
+  X.restore();
+
+  const sc=P.score+P.gold;
+  const isHS=sc>=G.hs;
+  X.fillStyle=isHS?'#ffd700':'#9999cc';
+  X.font=`bold ${Math.floor(W*0.055)}px monospace`;
+  X.fillText(isHS?'★ NEW HIGH SCORE ★':'Score',W/2,H*0.31);
+  X.fillStyle='#ffffff'; X.font=`bold ${Math.floor(W*0.1)}px monospace`;
+  X.fillText(sc.toLocaleString(),W/2,H*0.42);
+
+  const stats=[
+    `Floor: ${G.floor}  Level: ${P.level}`,
+    `Enemies Slain: ${P.kills}`,
+    `Gold: ${P.gold}`,
+    `Turns Survived: ${G.turn}`,
+  ];
+  X.fillStyle='#7777aa'; X.font=`${Math.floor(W*0.038)}px monospace`;
+  for(let i=0;i<stats.length;i++) X.fillText(stats[i],W/2,H*0.54+i*H*0.055);
+
+  const bW=Math.min(W*0.6,240), bH=54, bX=(W-bW)/2, bY=H*0.86;
+  deadBtns['retry']={x:bX,y:bY,w:bW,h:bH};
+  X.fillStyle='#181830'; X.strokeStyle='#ffd700'; X.lineWidth=2;
+  roundRect(bX,bY,bW,bH,10); X.fill(); X.stroke();
+  X.fillStyle='#ffd700'; X.font=`bold ${Math.floor(bH*0.48)}px monospace`;
+  X.textAlign='center'; X.textBaseline='middle';
+  X.fillText('PLAY AGAIN',W/2,bY+bH/2);
+}
+
+// ================================================================
+// INPUT
+// ================================================================
+function tap(x,y){
+  if(G.screen===SCR.TITLE){
+    for(const [k,b] of Object.entries(titleBtns)){
+      if(!hit(b,x,y)) continue;
+      if(k==='start') startGame(G.selClass);
+      else if(k.startsWith('cls')) G.selClass=b.ci;
+    }
+  } else if(G.screen===SCR.GAME){
+    for(const [k,b] of Object.entries(dpadBtns)){
+      if(!hit(b,x,y)) continue;
+      if(k==='pickup'){ pickupAt(); }
+      else if(k==='stairs'){ useStairs(); endTurn(); }
+      else if(k==='potion'){ quickHeal(); }
+      else if(k==='inv'){ G.screen=SCR.INV; invSel=-1; }
+      else{
+        const [dx,dy]=k.split(',').map(Number);
+        if(dx===0&&dy===0) endTurn();
+        else tryMove(dx,dy);
+      }
+      return;
+    }
+  } else if(G.screen===SCR.INV){
+    for(const [k,b] of Object.entries(invBtns)){
+      if(!hit(b,x,y)) continue;
+      if(k==='back'){ G.screen=SCR.GAME; }
+      else if(k.startsWith('use')){ const i=b.i; useItem(P.inv[i]); G.screen=SCR.GAME; }
+      else if(k.startsWith('item')){ invSel=invSel===b.i?-1:b.i; }
+      return;
+    }
+  } else if(G.screen===SCR.DEAD){
+    for(const [k,b] of Object.entries(deadBtns)){
+      if(!hit(b,x,y)) continue;
+      if(k==='retry') G.screen=SCR.TITLE;
+    }
+  }
+}
+
+// Swipe tracking
+let ts=null;
+C.addEventListener('touchstart',e=>{
+  e.preventDefault();
+  const t=e.changedTouches[0];
+  ts={x:t.clientX,y:t.clientY,time:Date.now()};
+},{passive:false});
+
+C.addEventListener('touchend',e=>{
+  e.preventDefault();
+  const t=e.changedTouches[0];
+  if(!ts) return;
+  const dx=t.clientX-ts.x, dy=t.clientY-ts.y;
+  const dist=Math.sqrt(dx*dx+dy*dy);
+  const dt=Date.now()-ts.time;
+  if(dist<18&&dt<350){ tap(t.clientX,t.clientY); }
+  else if(dist>32&&G.screen===SCR.GAME){
+    const a=Math.atan2(dy,dx)*180/Math.PI;
+    let mx=0,my=0;
+    if(a>-22.5&&a<=22.5){mx=1;my=0;}
+    else if(a>22.5&&a<=67.5){mx=1;my=1;}
+    else if(a>67.5&&a<=112.5){mx=0;my=1;}
+    else if(a>112.5&&a<=157.5){mx=-1;my=1;}
+    else if(a>157.5||a<=-157.5){mx=-1;my=0;}
+    else if(a>-157.5&&a<=-112.5){mx=-1;my=-1;}
+    else if(a>-112.5&&a<=-67.5){mx=0;my=-1;}
+    else if(a>-67.5&&a<=-22.5){mx=1;my=-1;}
+    tryMove(mx,my);
+  }
+  ts=null;
+},{passive:false});
+
+// Mouse (desktop testing)
+C.addEventListener('click',e=>{ tap(e.clientX,e.clientY); });
+
+// Keyboard (desktop)
+document.addEventListener('keydown',e=>{
+  if(G.screen===SCR.GAME){
+    const m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],
+             k:[0,-1],j:[0,1],h:[-1,0],l:[1,0],
+             y:[-1,-1],u:[1,-1],b:[-1,1],n:[1,1]};
+    const mv=m[e.key];
+    if(mv){ tryMove(...mv); e.preventDefault(); }
+    else if(e.key==='.'||e.key==='5') endTurn();
+    else if(e.key===','||e.key==='g') { pickupAt(); }
+    else if(e.key==='>'||e.key==='s') useStairs();
+    else if(e.key==='i') { G.screen=SCR.INV; invSel=-1; }
+    else if(e.key==='p') quickHeal();
+  } else if(G.screen===SCR.INV){
+    if(e.key==='i'||e.key==='Escape') G.screen=SCR.GAME;
+    if((e.key==='j'||e.key==='ArrowDown')&&P) invSel=Math.min(P.inv.length-1,invSel+1);
+    if((e.key==='k'||e.key==='ArrowUp')) invSel=Math.max(0,invSel-1);
+    if((e.key==='Enter'||e.key==='e')&&P&&P.inv[invSel]){ useItem(P.inv[invSel]); G.screen=SCR.GAME; }
+  } else if(G.screen===SCR.TITLE){
+    if(e.key==='Enter') startGame(G.selClass);
+    if(e.key==='ArrowRight') G.selClass=(G.selClass+1)%CLASSES.length;
+    if(e.key==='ArrowLeft')  G.selClass=(G.selClass+CLASSES.length-1)%CLASSES.length;
+  } else if(G.screen===SCR.DEAD){
+    if(e.key==='Enter'||e.key===' ') G.screen=SCR.TITLE;
+  }
+});
+
+// ---- Game Loop ----
+function loop(){
+  render();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
